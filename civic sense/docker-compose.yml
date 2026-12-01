@@ -1,0 +1,64 @@
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    container_name: civicpulse_db
+    environment:
+      POSTGRES_USER: civic
+      POSTGRES_PASSWORD: civic_secret
+      POSTGRES_DB: civicpulse
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U civic -d civicpulse"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  ai_service:
+    build:
+      context: ./ai_service
+    container_name: civicpulse_ai
+    environment:
+      AI_DEVICE: cpu
+      AI_MODEL_WEIGHTS_PATH: /app/models/civic_mobilenetv3.pt
+    ports:
+      - "8001:8001"
+    volumes:
+      - ./ai_service/models:/app/models
+
+  backend:
+    build:
+      context: ./backend
+    container_name: civicpulse_backend
+    environment:
+      DATABASE_URL: postgresql+psycopg://civic:civic_secret@db:5432/civicpulse
+      AI_SERVICE_URL: http://ai_service:8001
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-change-me-in-production-min-32-chars}
+      CORS_ORIGINS: http://localhost:5173,http://localhost:3000
+      LOCAL_UPLOAD_DIR: /app/storage/uploads
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./storage/uploads:/app/storage/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+      ai_service:
+        condition: service_started
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: http://localhost:8000/api/v1
+        VITE_MEDIA_BASE_URL: http://localhost:8000
+    container_name: civicpulse_frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
